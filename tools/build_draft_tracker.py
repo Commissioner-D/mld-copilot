@@ -99,6 +99,25 @@ def fetch():
                 g["final"] = True
         else:
             break
+    # Playoff-Spiele: entschieden, sobald Fleaflicker final meldet oder alle NFL-Spiele
+    # der Spieler im Boxscore FINAL_SCORE sind (isFinalScore kommt oft Tage spaeter).
+    for w in PO_WEEKS:
+        for g in weeks.get(w) or []:
+            if not g["playoff"] or g["final"]:
+                continue
+            bx = api(f"FetchLeagueBoxscore?sport=NFL&league_id={LEAGUE_ID}&fantasy_game_id={g['id']}&scoring_period={w}")
+            st = set()
+            for grp in bx.get("lineups") or []:
+                for sl in grp.get("slots") or []:
+                    for side in ("away", "home"):
+                        for rg in ((sl.get(side) or {}).get("requestedGames") or []):
+                            if rg.get("game"):
+                                st.add(rg["game"].get("status"))
+            if st and st <= {"FINAL_SCORE"}:
+                g["final"] = True
+                g["sa"] = val(val(((bx.get("pointsAway") or {}).get("total") or {}).get("value"))) or g["sa"]
+                g["sh"] = val(val(((bx.get("pointsHome") or {}).get("total") or {}).get("value"))) or g["sh"]
+            time.sleep(0.4)
     return teams, div, weeks, done, opt
 
 
@@ -192,13 +211,24 @@ def main():
 
     future = [w for w in range(last + 1, REG_WEEKS + 1)]
     cols = [f"W{w}" for w in future] + ["Draft"]
-    # bekannte Playoff-Ergebnisse (nur wenn Regular Season fertig)
-    po_known = {}
+    # Echte Playoff-Paarungen aus Fleaflicker (nur wenn Regular Season fertig).
+    # Runden mit angesetzten Spielen werden 1:1 uebernommen, entschiedene Spiele fix.
+    po_games, po_done = {}, 0
     if not future:
         for w, rnd in zip(PO_WEEKS, ("wc", "semi", "final")):
-            for g in weeks.get(w) or []:
-                if g["final"] and g["playoff"]:
-                    po_known[(rnd, frozenset((g["a"], g["h"])))] = g["a"] if (g["sa"] or 0) > (g["sh"] or 0) else g["h"]
+            gs = [g for g in weeks.get(w) or [] if g["playoff"]]
+            if gs:
+                po_games[rnd] = gs
+        for rnd in ("wc", "semi", "final"):
+            if po_games.get(rnd) and all(g["final"] for g in po_games[rnd]):
+                po_done += 1
+            else:
+                break
+    po_set = None
+    if po_games.get("wc"):
+        po_set = {t for g in po_games["wc"] for t in (g["a"], g["h"])}
+        later = {t for r in ("semi", "final") for g in po_games.get(r, []) for t in (g["a"], g["h"])}
+        po_set |= (later - po_set)
 
     rng = random.Random(42)
     sims = {t: [[] for _ in cols] for t in ids}
@@ -214,29 +244,45 @@ def main():
             for t in ids:
                 sims[t][i].append(sl[t])
         seeds = s.seeds()
+        if po_set and len(po_set) == 6:   # Freilos noch nicht angesetzt: unser Seed-Favorit
+            po_set = po_set | {next(t for t in seeds if t not in po_set)}
+        if po_set and len(po_set) == 7:
+            # echte Playoff-Teams; Reihenfolge fuer noch nicht angesetzte Runden nach unserem Seeding,
+            # das Freilos-Team (nicht in der ersten Runde) zuerst
+            wc_teams = {t for g in po_games["wc"] for t in (g["a"], g["h"])}
+            rank = {t: i for i, t in enumerate(seeds)}
+            seeds = sorted(po_set, key=lambda t: (t in wc_teams, rank.get(t, 99)))
         for t in seeds:
             po_count[t] += 1
         elim = {t: "champ" for t in seeds}
 
-        def game(rnd, a, b):
-            k = (rnd, frozenset((a, b)))
-            if k in po_known:
-                return po_known[k]
+        def sim(a, b):
             return a if rng.gauss(*pm[a]) > rng.gauss(*pm[b]) else b
 
-        adv = [seeds[0]]
-        for a, b in ((seeds[1], seeds[6]), (seeds[2], seeds[5]), (seeds[3], seeds[4])):
-            w_ = game("wc", a, b); adv.append(w_); elim[b if w_ == a else a] = "wc"
-        adv = [adv[0]] + sorted(adv[1:], key=seeds.index)
-        fin = []
-        for a, b in ((adv[0], adv[3]), (adv[1], adv[2])):
-            w_ = game("semi", a, b); fin.append(w_); elim[b if w_ == a else a] = "semi"
-        w_ = game("final", *fin); elim[fin[1] if w_ == fin[0] else fin[0]] = "final"
+        def real(g):
+            if g["final"]:
+                return g["a"] if (g["sa"] or 0) > (g["sh"] or 0) else g["h"]
+            return sim(g["a"], g["h"])
+
+        def play_round(rnd, pairs):
+            win = []
+            if po_games.get(rnd):
+                for g in po_games[rnd]:
+                    w_ = real(g); win.append(w_); elim[g["h"] if w_ == g["a"] else g["a"]] = rnd
+            else:
+                for a, b in pairs:
+                    w_ = sim(a, b); win.append(w_); elim[b if w_ == a else a] = rnd
+            return win
+
+        wc_w = play_round("wc", ((seeds[1], seeds[6]), (seeds[2], seeds[5]), (seeds[3], seeds[4])))
+        adv = [seeds[0]] + sorted(wc_w, key=seeds.index)
+        fin = play_round("semi", ((adv[0], adv[3]), (adv[1], adv[2])))
+        play_round("final", (tuple(fin),))
         for t, v in s.slots(seeds, elim).items():
             sims[t][-1].append(v)
 
     out = {"generated_utc": NOW.strftime("%Y-%m-%dT%H:%MZ"), "season": SEASON, "last_week": last,
-           "reg_weeks": REG_WEEKS, "cols": cols, "quantiles": list(QUANT), "teams": []}
+           "reg_weeks": REG_WEEKS, "po_done": po_done, "cols": cols, "quantiles": list(QUANT), "teams": []}
     for t in ids:
         q = [[quant(c, p) for p in QUANT] for c in sims[t]]
         # Aeusseres Band nicht per Quantil (schneidet bei jedem Team 2,5 % ab, dann kann der

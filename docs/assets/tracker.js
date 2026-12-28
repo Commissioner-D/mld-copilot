@@ -1,10 +1,10 @@
 // Draft-Pick-Tracker (Test): zeichnet docs/data/draft_tracker.json als SVG.
 // Daten: tools/build_draft_tracker.py, dienstags per Workflow aktualisiert.
 const DPT_TXT = {
-  de: { hist: "Bisheriger Verlauf", now: w => `Stand nach W${w}`, out: "Outlook und Draft", draft: "Draft",
+  de: { hist: "Bisheriger Verlauf", now: w => `Stand nach W${w}`, po: r => ["", "Stand nach Runde 1 der Playoffs", "Stand nach dem Halbfinale", "Endstand"][r], out: "Outlook und Draft", draft: "Draft",
         click: "Klick auf einen Namen blendet das Team ein oder aus", upd: d => `Stand: ${d}`,
         none: "Noch keine Daten. Der Tracker wird dienstags um 8:00 aktualisiert.", err: "Tracker konnte nicht geladen werden." },
-  en: { hist: "Season so far", now: w => `After W${w}`, out: "Outlook & draft", draft: "Draft",
+  en: { hist: "Season so far", now: w => `After W${w}`, po: r => ["", "After playoff round 1", "After the semifinals", "Final"][r], out: "Outlook & draft", draft: "Draft",
         click: "Tap a name to show or hide a team", upd: d => `Updated: ${d}`,
         none: "No data yet. The tracker updates Tuesdays at 8:00 (Vienna).", err: "Couldn't load the tracker." },
 };
@@ -57,10 +57,10 @@ function dptDraw(svg, D, tx) {
   svg.innerHTML = "";
   const defs = el("defs", {});
   txt((HX0 + HX1) / 2, 14, tx.hist, { "text-anchor": "middle", "font-size": 12 });
-  txt(NX0 + 4, 14, tx.now(D.last_week), { "font-size": 12 });
+  txt(NX0 + 4, 14, D.po_done ? tx.po(D.po_done) : tx.now(D.last_week), { "font-size": 12 });
   txt((FX0 + FX1) / 2, 14, tx.out, { "text-anchor": "middle", "font-size": 12 });
   const step = nHist > 10 ? 2 : 1;
-  for (let w = 1; w <= nHist; w++) if ((w - 1) % step === 0 || w === nHist) txt(hx(w), T - 22, "W" + w, { "text-anchor": "middle" });
+  for (let w = 1; w <= nHist; w++) if (((w - 1) % step === 0 && (w === nHist || nHist - w >= step)) || w === nHist) txt(hx(w), T - 22, "W" + w, { "text-anchor": "middle" });
   cols.forEach((c, i) => txt(fx(i), T - 22, c === "Draft" ? tx.draft : c, { "text-anchor": i === cols.length - 1 ? "end" : "middle", "font-weight": c === "Draft" ? 600 : 400 }));
   for (let r = 1; r <= n; r++) {
     el("line", { x1: HX0, x2: HX1, y1: Y(r), y2: Y(r), stroke: GRID, "stroke-width": 1 });
