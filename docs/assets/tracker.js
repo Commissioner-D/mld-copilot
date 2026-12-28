@@ -60,7 +60,11 @@ function dptDraw(svg, D, tx) {
   txt(NX0 + 4, 14, D.po_done ? tx.po(D.po_done) : tx.now(D.last_week), { "font-size": 12 });
   txt((FX0 + FX1) / 2, 14, tx.out, { "text-anchor": "middle", "font-size": 12 });
   const step = nHist > 10 ? 2 : 1;
-  for (let w = 1; w <= nHist; w++) if (((w - 1) % step === 0 && (w === nHist || nHist - w >= step)) || w === nHist) txt(hx(w), T - 22, "W" + w, { "text-anchor": "middle" });
+  const REG = D.reg_weeks || nHist, PO_LAB = ["R1", "HF", "F"];
+  for (let w = 1; w <= nHist; w++) {
+    const show = w > REG || w === REG || ((w - 1) % step === 0 && REG - w >= step);
+    if (show) txt(hx(w), T - 22, w > REG ? PO_LAB[w - REG - 1] : "W" + w, { "text-anchor": "middle" });
+  }
   cols.forEach((c, i) => txt(fx(i), T - 22, c === "Draft" ? tx.draft : c, { "text-anchor": i === cols.length - 1 ? "end" : "middle", "font-weight": c === "Draft" ? 600 : 400 }));
   for (let r = 1; r <= n; r++) {
     el("line", { x1: HX0, x2: HX1, y1: Y(r), y2: Y(r), stroke: GRID, "stroke-width": 1 });
@@ -74,7 +78,8 @@ function dptDraw(svg, D, tx) {
   [order.filter(t => !DPT_SEL.has(t.id)), order.filter(t => DPT_SEL.has(t.id))].forEach((list, li) => list.forEach((t, k) => {
     const on = li === 1, c = on ? COL[t.id] : GRAY, y0 = cur(t);
     if (t.fixed) {
-      el("line", { x1: FX0, x2: FX1, y1: Y(y0), y2: Y(t.q[t.q.length - 1][3]), stroke: c, "stroke-width": on ? 2 : 1, "stroke-opacity": on ? 1 : .7 });
+      const pts = [[FX0, Y(y0)], [FX1, Y(t.q[t.q.length - 1][3])]];
+      el("path", { d: `M${pts[0]}${curve(pts)}`, fill: "none", stroke: c, "stroke-width": on ? 2 : 1, "stroke-opacity": on ? 1 : .7 });
       el("circle", { cx: FX1, cy: Y(t.q[t.q.length - 1][3]), r: on ? 4 : 3, fill: c });
     } else {
       el("path", { d: band(y0, t.q, 0, 6), fill: c, "fill-opacity": on ? .08 : .02 });

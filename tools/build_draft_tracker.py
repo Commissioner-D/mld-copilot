@@ -230,6 +230,21 @@ def main():
         later = {t for r in ("semi", "final") for g in po_games.get(r, []) for t in (g["a"], g["h"])}
         po_set |= (later - po_set)
 
+    # Verlauf um entschiedene Playoff-Runden verlaengern: Ausgeschiedene stehen fest,
+    # wer noch dabei ist, wird vorerst nach PfO hinter alle Ausgeschiedenen gereiht.
+    if po_done and po_set:
+        ps = set(po_set)
+        if len(ps) == 6:
+            ps.add(next(t for t in base.seeds() if t not in ps))
+        elim_k = {}
+        for rnd in ("wc", "semi", "final")[:po_done]:
+            for g in po_games[rnd]:
+                w_ = g["a"] if (g["sa"] or 0) > (g["sh"] or 0) else g["h"]
+                elim_k[g["h"] if w_ == g["a"] else g["a"]] = rnd
+            sl = base.slots(sorted(ps), {t: elim_k.get(t, "champ") for t in ps})
+            for t in ids:
+                hist[t].append(sl[t])
+
     rng = random.Random(42)
     sims = {t: [[] for _ in cols] for t in ids}
     po_count = defaultdict(int)
